@@ -2283,9 +2283,12 @@ Terse command-style prompts produce shallow, generic work.
       return;
     }
 
-    const { ConversationViewer, VIEWPORT_HEIGHT_PCT } = await import("./ui/conversation-viewer.js");
+    const { ConversationViewer } = await import("./ui/conversation-viewer.js");
     const session = record.session;
     const activity = agentActivity.get(record.id);
+    const heightPct = getViewerHeightPct();
+    const widthPct = getViewerWidthPct();
+    const rich = getRichViewer();
 
     await ctx.ui.custom<undefined>(
       (tui, theme, keybindings, done) => {
@@ -2293,11 +2296,11 @@ Terse command-style prompts produce shallow, generic work.
           if (manager.abort(record.id)) {
             ctx.ui.notify(`Stopped "${record.description}".`, "info");
           }
-        }, keybindings, (message: string) => manager.steer(record.id, message));
+        }, keybindings, (message: string) => manager.steer(record.id, message), { viewerHeightPct: heightPct, rich });
       },
       {
         overlay: true,
-        overlayOptions: { anchor: "center", width: "90%", maxHeight: `${VIEWPORT_HEIGHT_PCT}%` },
+        overlayOptions: { anchor: "center", width: `${widthPct}%`, maxHeight: `${heightPct}%` },
       },
     );
   }
