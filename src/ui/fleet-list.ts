@@ -90,6 +90,10 @@ export class FleetList {
   /** Set while a conversation overlay is open; calling it closes the overlay. */
   private viewerClose: (() => void) | undefined;
   private viewingAgentId: string | undefined;
+  /** Viewer overlay size + rendering mode (pushed from index.ts settings). */
+  private viewerWidthPct = 100;
+  private viewerHeightPct = 100;
+  private richViewer = true;
 
   constructor(
     private manager: AgentManager,
@@ -104,6 +108,10 @@ export class FleetList {
     if (!enabled) this.active = false;
     this.update();
   }
+
+  setViewerWidthPct(n: number): void { this.viewerWidthPct = n; }
+  setViewerHeightPct(n: number): void { this.viewerHeightPct = n; }
+  setRichViewer(b: boolean): void { this.richViewer = b; }
 
   /** Capture the UI context and (re)register the global input handler. */
   setUICtx(ui: FleetUICtx): void {

@@ -34,7 +34,7 @@ import { getMaxSubagentDepth, setMaxSubagentDepth } from "./nested-tools.js";
 import { createOutputFilePath, ensureOutputFile, getOutputTranscriptDefault, setOutputTranscriptDefault, streamToOutputFile, writeInitialEntry } from "./output-file.js";
 import { SubagentScheduler } from "./schedule.js";
 import { resolveStorePath, ScheduleStore } from "./schedule-store.js";
-import { applyAndEmitLoaded, loadSettings, type SubagentsSettings, saveAndEmitChanged, type ToolDescriptionMode } from "./settings.js";
+import { applyAndEmitLoaded, loadSettings, MAX_VIEWER_PCT, MIN_VIEWER_PCT, type SubagentsSettings, saveAndEmitChanged, type ToolDescriptionMode } from "./settings.js";
 import { getForegroundOutcomeNote, getStatusNote, partialOutputSuffix } from "./status-note.js";
 import { type AgentConfig, type AgentInvocation, type AgentMentionMode, type AgentRecord, type JoinMode, type NotificationDetails, type SubagentType, type WidgetMode } from "./types.js";
 import { createMentionProvider, mentionRoster, type TypeInfo } from "./ui/agent-mention.js";
@@ -947,6 +947,17 @@ export default function (pi: ExtensionAPI) {
   function isFleetViewEnabled(): boolean { return fleetViewEnabled; }
   function setFleetViewEnabled(b: boolean): void { fleetViewEnabled = b; fleet.setEnabled(b); }
 
+  // Conversation viewer overlay size + rendering mode. Defaults: fullscreen + rich.
+  let viewerWidthPct = 100;
+  let viewerHeightPct = 100;
+  let richViewer = true;
+  function getViewerWidthPct(): number { return viewerWidthPct; }
+  function getViewerHeightPct(): number { return viewerHeightPct; }
+  function getRichViewer(): boolean { return richViewer; }
+  function setViewerWidthPct(n: number): void { viewerWidthPct = n; fleet.setViewerWidthPct(n); }
+  function setViewerHeightPct(n: number): void { viewerHeightPct = n; fleet.setViewerHeightPct(n); }
+  function setRichViewer(b: boolean): void { richViewer = b; fleet.setRichViewer(b); }
+
   // Claude Code-style `@handle message` prompt mentions. Read live by both the
   // `input` hook and the stacked autocomplete provider, so the toggle applies
   // immediately — the provider itself can never be unregistered (pi's wrapper
@@ -1194,6 +1205,9 @@ export default function (pi: ExtensionAPI) {
       setAgentMentions: setAgentMentionMode,
       setRememberAgents,
       setWidgetMode: setWidgetMode,
+      setViewerWidthPct: setViewerWidthPct,
+      setViewerHeightPct: setViewerHeightPct,
+      setRichViewer: setRichViewer,
       setOutputTranscript: setOutputTranscriptDefault,
       setWorktreeIsolation: setWorktreeIsolationEnabled,
       setMaxSubagentDepth: setMaxSubagentDepth,
@@ -2650,6 +2664,9 @@ Write the file using the write tool. Only write the file, nothing else.`;
       disableDefaultAgents: isDefaultsDisabled(),
       toolDescriptionMode: getToolDescriptionMode(),
       fleetView: isFleetViewEnabled(),
+      viewerWidthPct: getViewerWidthPct(),
+      viewerHeightPct: getViewerHeightPct(),
+      richViewer: getRichViewer(),
       agentMentions: getAgentMentionMode(),
       rememberAgents: getRememberAgents(),
       widgetMode: getWidgetMode(),
@@ -2675,7 +2692,7 @@ Write the file using the write tool. Only write the file, nothing else.`;
   const _settingsSnapshotIsComplete: _NoMissingSettingsKeys = true;
   void _settingsSnapshotIsComplete;
 
-  const NUMERIC_IDS = new Set(["maxConcurrent", "defaultMaxTurns", "graceTurns", "maxSubagentDepth"]);
+  const NUMERIC_IDS = new Set(["maxConcurrent", "defaultMaxTurns", "graceTurns", "maxSubagentDepth", "viewerWidthPct", "viewerHeightPct"]);
 
   async function showSettings(ctx: ExtensionCommandContext) {
     function buildItems(): SettingItem[] {
