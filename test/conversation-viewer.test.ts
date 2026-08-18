@@ -257,6 +257,21 @@ describe("ConversationViewer", () => {
     });
   });
 
+  describe("viewerHeightPct", () => {
+    it("sizes the content viewport from the option (100% renders taller than the 70% default)", () => {
+      const session = mockSession([{ role: "user", content: "hi", timestamp: 0 }]);
+      const atDefault = new ConversationViewer(
+        mockTui(40, 80), session, mockRecord(), undefined, ansiTheme(), vi.fn(),
+      );
+      const atFull = new ConversationViewer(
+        mockTui(40, 80), session, mockRecord(), undefined, ansiTheme(), vi.fn(),
+        undefined, undefined, undefined, { viewerHeightPct: 100 },
+      );
+      expect(atFull.render(80).length).toBeGreaterThan(atDefault.render(80).length);
+      expect(atFull.render(80).length).toBeGreaterThan(30);
+    });
+  });
+
   describe("safety net against upstream wrapTextWithAnsi bugs", () => {
     // These tests call buildContentLines() directly (via the private method)
     // because render() has its own truncation via row(). The safety net in

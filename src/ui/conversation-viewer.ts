@@ -5,8 +5,9 @@
  * Subscribes to session events for real-time streaming updates.
  */
 
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { type Component, Input, matchesKey, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, BashExecutionComponent, type AgentSession, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { type Component, Container, Input, matchesKey, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { renderAgentName } from "../agent-color.js";
 import { extractText } from "../context.js";
 import type { AgentRecord } from "../types.js";
@@ -18,8 +19,16 @@ import { createViewerKeys, type ViewerKeybindings, type ViewerKeys } from "./vie
 /** Base lines consumed by chrome: top border + header + header sep + footer sep + footer + bottom border. */
 const CHROME_LINES_BASE = 6;
 const MIN_VIEWPORT = 3;
-/** Height ceiling shared by the overlay's `maxHeight` and the viewer's internal viewport cap. */
-export const VIEWPORT_HEIGHT_PCT = 70;
+
+/** Options controlling how the conversation viewer renders. */
+export interface ConversationViewerOptions {
+  /** Overlay height as a percentage of terminal rows; also caps the content viewport. Default 70. */
+  viewerHeightPct?: number;
+  /** Render with pi's rich message components instead of raw text. Default false. */
+  rich?: boolean;
+  /** Working directory for tool/bash components in rich mode. Default process.cwd(). */
+  cwd?: string;
+}
 
 export class ConversationViewer implements Component {
   private scrollOffset = 0;
@@ -46,6 +55,7 @@ export class ConversationViewer implements Component {
     keybindings?: ViewerKeybindings,
     /** Send a steering message to the agent. Omitted → no compose affordance. */
     private onSteer?: (message: string) => void,
+    private options: ConversationViewerOptions = {},
   ) {
     this.keys = createViewerKeys(keybindings);
     this.unsubscribe = session.subscribe(() => {
@@ -94,7 +104,7 @@ export class ConversationViewer implements Component {
     }
     if (this.stopArmed) this.stopArmed = false;
 
-    const totalLines = this.buildContentLines(this.lastInnerW).length;
+    const totalLines = this.contentLines(this.lastInnerW).length;
     const viewportHeight = this.viewportHeight();
     const maxScroll = Math.max(0, totalLines - viewportHeight);
 
@@ -166,7 +176,7 @@ export class ConversationViewer implements Component {
     lines.push(hrMid);
 
     // Content area — rebuild every render (live data, no cache needed)
-    const contentLines = this.buildContentLines(innerW);
+    const contentLines = this.contentLines(innerW);
     const viewportHeight = this.viewportHeight();
     const maxScroll = Math.max(0, contentLines.length - viewportHeight);
 
@@ -264,7 +274,8 @@ export class ConversationViewer implements Component {
   private viewportHeight(): number {
     // Cap mirrors the overlay's maxHeight — otherwise the viewer would render
     // more lines than the overlay shows and clip the footer.
-    const maxRows = Math.floor((this.tui.terminal.rows * VIEWPORT_HEIGHT_PCT) / 100);
+    const pct = this.options.viewerHeightPct ?? 70;
+    const maxRows = Math.floor((this.tui.terminal.rows * pct) / 100);
     return Math.max(MIN_VIEWPORT, maxRows - this.chromeLines());
   }
 
@@ -278,6 +289,10 @@ export class ConversationViewer implements Component {
     const parts = modelName ? [modelName, ...tags] : tags;
     if (parts.length === 0) return undefined;
     return this.theme.fg("dim", `  ↳ ${parts.join(" · ")}`);
+  }
+
+  private contentLines(width: number): string[] {
+    return this.options.rich ? this.buildRichContent(width) : this.buildContentLines(width);
   }
 
   private buildContentLines(width: number): string[] {
@@ -358,5 +373,46 @@ export class ConversationViewer implements Component {
     }
 
     return lines.map(l => truncateToWidth(l, width));
+  }
+
+  /**
+   * Rich rendering — mirrors the main TUI's renderSessionItems: one component
+   * per message, tool calls get a ToolExecutionComponent, and later toolResult
+   * messages are matched back into their box by toolCallId.
+   */
+  private buildRichContent(width: number): string[] {
+    if (width <= 0) return [];
+    const container = new Container();
+    const pendingTools = new Map<string, ToolExecutionComponent>();
+    const cwd = this.options.cwd ?? process.cwd();
+
+    for (const msg of this.session.messages) {
+      if (msg.role === "user") {
+        const text = typeof msg.content === "string" ? msg.content : extractText(msg.content);
+        if (text.trim()) container.addChild(new UserMessageComponent(text));
+      } else if (msg.role === "assistant") {
+        const assistant = msg as AssistantMessage;
+        container.addChild(new AssistantMessageComponent(assistant));
+        for (const content of assistant.content) {
+          if (content.type === "toolCall") {
+            const comp = new ToolExecutionComponent(content.name, content.id, content.arguments, undefined, undefined, this.tui, cwd);
+            container.addChild(comp);
+            pendingTools.set(content.id, comp);
+          }
+        }
+      } else if (msg.role === "toolResult") {
+        const tr = msg as ToolResultMessage;
+        pendingTools.get(tr.toolCallId)?.updateResult(tr);
+      } else if ((msg as any).role === "bashExecution") {
+        const bash = msg as any;
+        const comp = new BashExecutionComponent(bash.command, this.tui, bash.excludeFromContext);
+        comp.appendOutput(bash.output);
+        comp.setComplete(bash.exitCode, bash.cancelled ?? false);
+        container.addChild(comp);
+      }
+      // unknown roles skipped (same as the raw renderer)
+    }
+
+    return container.render(width);
   }
 }
