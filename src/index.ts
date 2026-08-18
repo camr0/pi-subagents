@@ -2802,6 +2802,27 @@ Write the file using the write tool. Only write the file, nothing else.`;
           values: ["on", "off"],
         },
         {
+          id: "viewerWidthPct",
+          label: "Viewer width",
+          description: "Conversation viewer width % of terminal (30-100, 100 = fullscreen)",
+          currentValue: String(getViewerWidthPct()),
+          values: [String(getViewerWidthPct())],
+        },
+        {
+          id: "viewerHeightPct",
+          label: "Viewer height",
+          description: "Conversation viewer height % of terminal (30-100, 100 = fullscreen)",
+          currentValue: String(getViewerHeightPct()),
+          values: [String(getViewerHeightPct())],
+        },
+        {
+          id: "richViewer",
+          label: "Rich viewer",
+          description: "Render conversations with markdown + tool-call boxes (off = raw text)",
+          currentValue: getRichViewer() ? "on" : "off",
+          values: ["on", "off"],
+        },
+        {
           id: "agentMentions",
           label: "Agent mentions",
           description: "Route `@handle message` at the prompt to that agent. model = an off-screen clone of this conversation calls the Agent tool, so the agent gets a context-written prompt, a transcript and per-tool detail, and the chat stays clean; direct = started here from your text, no model call. Messaging and resuming are direct either way.",
@@ -2938,6 +2959,18 @@ Write the file using the write tool. Only write the file, nothing else.`;
       } else if (id === "widgetMode") {
         setWidgetMode(value as WidgetMode);
         notifyApplied(ctx, `Widget set to ${value}`);
+      } else if (id === "viewerWidthPct") {
+        const n = Math.min(MAX_VIEWER_PCT, Math.max(MIN_VIEWER_PCT, parseInt(value, 10)));
+        setViewerWidthPct(n);
+        notifyApplied(ctx, `Viewer width set to ${n}%`);
+      } else if (id === "viewerHeightPct") {
+        const n = Math.min(MAX_VIEWER_PCT, Math.max(MIN_VIEWER_PCT, parseInt(value, 10)));
+        setViewerHeightPct(n);
+        notifyApplied(ctx, `Viewer height set to ${n}%`);
+      } else if (id === "richViewer") {
+        const enabled = value === "on";
+        setRichViewer(enabled);
+        notifyApplied(ctx, `Rich viewer ${enabled ? "enabled" : "disabled"}`);
       }
     }
 
@@ -2993,7 +3026,11 @@ Write the file using the write tool. Only write the file, nothing else.`;
           ? String(getDefaultMaxTurns() ?? 0)
           : result === "maxSubagentDepth"
             ? String(getMaxSubagentDepth())
-            : String(getGraceTurns());
+            : result === "viewerWidthPct"
+              ? String(getViewerWidthPct())
+              : result === "viewerHeightPct"
+                ? String(getViewerHeightPct())
+                : String(getGraceTurns());
 
       const label = result === "maxConcurrent"
         ? "Max concurrency (1+)"
@@ -3001,7 +3038,11 @@ Write the file using the write tool. Only write the file, nothing else.`;
           ? "Default max turns (0 = unlimited)"
           : result === "maxSubagentDepth"
             ? "Nested depth (0/1 = nesting off)"
-            : "Grace turns (1+)";
+            : result === "viewerWidthPct"
+              ? "Viewer width % (30-100)"
+              : result === "viewerHeightPct"
+                ? "Viewer height % (30-100)"
+                : "Grace turns (1+)";
 
       // Loop until user enters a valid integer or cancels (Esc / null).
       // Silently trims whitespace; rejects non-numeric input by re-prompting.
