@@ -6,6 +6,8 @@ import {
   applyAndEmitLoaded,
   applySettings,
   loadSettings,
+  MAX_VIEWER_PCT,
+  MIN_VIEWER_PCT,
   persistToastFor,
   type SettingsAppliers,
   saveAndEmitChanged,
@@ -409,6 +411,28 @@ describe("settings persistence", () => {
       writeProject({ maxConcurrent: 1_000_000, defaultMaxTurns: 1_000_000, graceTurns: 1_000_000 });
       expect(loadSettings(projectDir)).toEqual({});
     });
+
+    it("accepts in-range viewer width/height and richViewer", () => {
+      writeProject({ viewerWidthPct: 90, viewerHeightPct: 80, richViewer: false });
+      expect(loadSettings(projectDir)).toEqual({ viewerWidthPct: 90, viewerHeightPct: 80, richViewer: false });
+    });
+
+    it("clamps out-of-range viewer percentages to [MIN, MAX]", () => {
+      writeProject({ viewerWidthPct: 500, viewerHeightPct: 5 });
+      const s = loadSettings(projectDir);
+      expect(s.viewerWidthPct).toBe(MAX_VIEWER_PCT);
+      expect(s.viewerHeightPct).toBe(MIN_VIEWER_PCT);
+    });
+
+    it("accepts viewer percentages exactly at the bounds", () => {
+      writeProject({ viewerWidthPct: MIN_VIEWER_PCT, viewerHeightPct: MAX_VIEWER_PCT });
+      expect(loadSettings(projectDir)).toEqual({ viewerWidthPct: MIN_VIEWER_PCT, viewerHeightPct: MAX_VIEWER_PCT });
+    });
+
+    it("drops non-integer viewer percentages and non-boolean richViewer", () => {
+      writeProject({ viewerWidthPct: 85.5, viewerHeightPct: "100", richViewer: "yes" });
+      expect(loadSettings(projectDir)).toEqual({});
+    });
   });
 
   describe("save result + corrupt-file warning", () => {
@@ -471,6 +495,9 @@ describe("settings persistence", () => {
         setAgentMentions: vi.fn(),
       setRememberAgents: vi.fn(),
         setWidgetMode: vi.fn(),
+        setViewerWidthPct: vi.fn(),
+        setViewerHeightPct: vi.fn(),
+        setRichViewer: vi.fn(),
         setOutputTranscript: vi.fn(),
         setWorktreeIsolation: vi.fn(),
         setMaxSubagentDepth: vi.fn(),
@@ -601,6 +628,17 @@ describe("settings persistence", () => {
       expect(appliers.setWorktreeIsolation).toHaveBeenCalledWith(true);
     });
 
+    it("applies viewer size + rich settings; skips them when absent", () => {
+      applySettings({ viewerWidthPct: 90, viewerHeightPct: 80, richViewer: false }, appliers);
+      expect(appliers.setViewerWidthPct).toHaveBeenCalledWith(90);
+      expect(appliers.setViewerHeightPct).toHaveBeenCalledWith(80);
+      expect(appliers.setRichViewer).toHaveBeenCalledWith(false);
+      applySettings({}, appliers);
+      expect(appliers.setViewerWidthPct).toHaveBeenCalledTimes(1); // absence = "use default"
+      expect(appliers.setViewerHeightPct).toHaveBeenCalledTimes(1);
+      expect(appliers.setRichViewer).toHaveBeenCalledTimes(1);
+    });
+
     it("applies defaultMaxTurns: 0 as the explicit unlimited marker", () => {
       applySettings({ defaultMaxTurns: 0 }, appliers);
       expect(appliers.setDefaultMaxTurns).toHaveBeenCalledWith(0);
@@ -662,6 +700,9 @@ describe("settings persistence", () => {
         setAgentMentions: vi.fn(),
       setRememberAgents: vi.fn(),
         setWidgetMode: vi.fn(),
+        setViewerWidthPct: vi.fn(),
+        setViewerHeightPct: vi.fn(),
+        setRichViewer: vi.fn(),
         setOutputTranscript: vi.fn(),
         setWorktreeIsolation: vi.fn(),
         setMaxSubagentDepth: vi.fn(),

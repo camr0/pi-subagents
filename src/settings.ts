@@ -125,6 +125,25 @@ export interface SubagentsSettings {
    */
   widgetMode?: WidgetMode;
   /**
+   * Overlay width for the subagent conversation viewer, as a percentage of the
+   * terminal width. 100 = fullscreen. Clamped to [MIN_VIEWER_PCT, MAX_VIEWER_PCT].
+   * Defaults to 100 (set in index.ts in-memory state).
+   */
+  viewerWidthPct?: number;
+  /**
+   * Overlay height for the subagent conversation viewer, as a percentage of the
+   * terminal height. Also caps the viewer's internal content viewport so chrome
+   * never clips. 100 = fullscreen. Clamped to [MIN_VIEWER_PCT, MAX_VIEWER_PCT].
+   * Defaults to 100.
+   */
+  viewerHeightPct?: number;
+  /**
+   * Render subagent conversations with pi's rich message components (markdown +
+   * truncated/collapsible tool-call boxes) instead of raw text. Defaults to true.
+   * Set false for the legacy raw-text renderer.
+   */
+  richViewer?: boolean;
+  /**
    * Project/global default for writing each subagent's `.output` transcript
    * (a JSON-lines copy of the run, stored under the OS temp dir).
    * Defaults to `true`. Set `false` to make transcripts opt-in for the whole
@@ -199,6 +218,9 @@ export interface SettingsAppliers {
   setAgentMentions: (mode: AgentMentionMode) => void;
   setRememberAgents: (b: boolean) => void;
   setWidgetMode: (mode: WidgetMode) => void;
+  setViewerWidthPct: (n: number) => void;
+  setViewerHeightPct: (n: number) => void;
+  setRichViewer: (b: boolean) => void;
   setOutputTranscript: (b: boolean) => void;
   setWorktreeIsolation: (b: boolean) => void;
   setMaxSubagentDepth: (n: number) => void;
@@ -220,6 +242,11 @@ const MAX_CONCURRENT_CEILING = 1024;
 const MAX_TURNS_CEILING = 10_000;
 const GRACE_TURNS_CEILING = 1_000;
 const SUBAGENT_DEPTH_CEILING = 16;
+
+// Viewer overlay size bounds — percentage of the terminal; 100 = fullscreen.
+// Clamped (not dropped) so a hand-edited extreme still yields a usable window.
+export const MIN_VIEWER_PCT = 30;
+export const MAX_VIEWER_PCT = 100;
 
 /** Drop fields that don't match the expected shape. Silent — garbage becomes absent. */
 function sanitize(raw: unknown): SubagentsSettings {
@@ -287,6 +314,15 @@ function sanitize(raw: unknown): SubagentsSettings {
   }
   if (typeof r.widgetMode === "string" && VALID_WIDGET_MODES.has(r.widgetMode)) {
     out.widgetMode = r.widgetMode as WidgetMode;
+  }
+  if (Number.isInteger(r.viewerWidthPct)) {
+    out.viewerWidthPct = Math.min(MAX_VIEWER_PCT, Math.max(MIN_VIEWER_PCT, r.viewerWidthPct as number));
+  }
+  if (Number.isInteger(r.viewerHeightPct)) {
+    out.viewerHeightPct = Math.min(MAX_VIEWER_PCT, Math.max(MIN_VIEWER_PCT, r.viewerHeightPct as number));
+  }
+  if (typeof r.richViewer === "boolean") {
+    out.richViewer = r.richViewer;
   }
   if (typeof r.outputTranscript === "boolean") {
     out.outputTranscript = r.outputTranscript;
@@ -369,6 +405,9 @@ export function applySettings(s: SubagentsSettings, appliers: SettingsAppliers):
   if (s.agentMentions) appliers.setAgentMentions(s.agentMentions);
   if (typeof s.rememberAgents === "boolean") appliers.setRememberAgents(s.rememberAgents);
   if (s.widgetMode) appliers.setWidgetMode(s.widgetMode);
+  if (typeof s.viewerWidthPct === "number") appliers.setViewerWidthPct(s.viewerWidthPct);
+  if (typeof s.viewerHeightPct === "number") appliers.setViewerHeightPct(s.viewerHeightPct);
+  if (typeof s.richViewer === "boolean") appliers.setRichViewer(s.richViewer);
   if (typeof s.outputTranscript === "boolean") appliers.setOutputTranscript(s.outputTranscript);
   if (typeof s.worktreeIsolation === "boolean") appliers.setWorktreeIsolation(s.worktreeIsolation);
 }
