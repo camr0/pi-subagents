@@ -5,8 +5,8 @@
  * Subscribes to session events for real-time streaming updates.
  */
 
-import { AssistantMessageComponent, BashExecutionComponent, type AgentSession, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { type AgentSession, AssistantMessageComponent, BashExecutionComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Input, matchesKey, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { renderAgentName } from "../agent-color.js";
 import { extractText } from "../context.js";
@@ -20,6 +20,50 @@ import { createViewerKeys, type ViewerKeybindings, type ViewerKeys } from "./vie
 const CHROME_LINES_BASE = 6;
 const MIN_VIEWPORT = 3;
 
+/** Format elapsed ms as a compact duration (e.g. "3m 24s"), matching pi-tasks. */
+function formatTaskElapsed(ms: number): string {
+  return `(${formatDurationShort(ms)})`;
+}
+
+function formatDurationShort(ms: number): string {
+  const totalSec = Math.floor(ms / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min < 60) return sec > 0 ? `${min}m ${sec}s` : `${min}m`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`;
+}
+/** Prompt-zone markers are valid only in pi's top-level transcript, not a framed overlay. */
+const OSC133_PROMPT_MARKER = /\x1b]133;[ABC](?:\x07|\x1b\\)/g;
+
+/** One task from a co-loaded @tintinweb/pi-tasks snapshot. Mirrors pi-tasks'
+ *  TaskWidgetSnapshotTask so the viewer can render the task list its own way. */
+export interface ViewerTaskSnapshot {
+  id: string;
+  subject: string;
+  status: string;
+  activeForm?: string;
+  owner?: string;
+  agentId?: string;
+  blocks: string[];
+  blockedBy: string[];
+  /** Whether this task is the animated (spinner) one right now. */
+  active: boolean;
+  /** Frozen-aware elapsed ms — settled to busy-only time when idle. */
+  elapsedMs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Live task-list state pulled from pi-tasks via the tasks:rpc:state RPC. */
+export interface ViewerTaskState {
+  /** Whether anything is running (main run or subagent). */
+  busy: boolean;
+  tasks: ViewerTaskSnapshot[];
+}
+
 /** Options controlling how the conversation viewer renders. */
 export interface ConversationViewerOptions {
   /** Overlay height as a percentage of terminal rows; also caps the content viewport. Default 70. */
@@ -28,6 +72,11 @@ export interface ConversationViewerOptions {
   rich?: boolean;
   /** Working directory for tool/bash components in rich mode. Default process.cwd(). */
   cwd?: string;
+  /** Poll a live task list (from pi-tasks) and render it as a pinned panel.
+   *  Omitted → no task panel (graceful when pi-tasks is not loaded). */
+  getTaskState?: () => Promise<ViewerTaskState | undefined>;
+  /** Milliseconds between task-state polls. Default 1000. */
+  taskPollMs?: number;
 }
 
 export class ConversationViewer implements Component {
@@ -41,6 +90,10 @@ export class ConversationViewer implements Component {
   private keys: ViewerKeys;
   /** Steering composer — present while the user is typing a message to the agent. */
   private composer: Input | undefined;
+  /** Latest task-list state pulled from pi-tasks (undefined until first poll). */
+  private taskState: ViewerTaskState | undefined;
+  /** Timer driving task-state polling, while the viewer is open. */
+  private taskPollTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private tui: TUI,
@@ -62,6 +115,9 @@ export class ConversationViewer implements Component {
       if (this.closed) return;
       this.tui.requestRender();
     });
+    if (this.options.getTaskState) {
+      this.startTaskPolling();
+    }
   }
 
   handleInput(data: string): void {
@@ -175,6 +231,17 @@ export class ConversationViewer implements Component {
     if (invocationLine) lines.push(row(invocationLine));
     lines.push(hrMid);
 
+    // Pinned task-list panel (from pi-tasks) — always visible, above the scroll
+    // viewport, so the conversation scrolls beneath it. Rendered only when the
+    // co-loaded pi-tasks extension answered the RPC with a non-empty list.
+    const taskPanel = this.taskPanelLines(innerW);
+    if (taskPanel.length > 0) {
+      for (const line of taskPanel) {
+        lines.push(row(line));
+      }
+      lines.push(hrMid);
+    }
+
     // Content area — rebuild every render (live data, no cache needed)
     const contentLines = this.contentLines(innerW);
     const viewportHeight = this.viewportHeight();
@@ -261,8 +328,37 @@ export class ConversationViewer implements Component {
 
   invalidate(): void { /* no cached state to clear */ }
 
+  /** Kick off task-state polling and do an initial fetch so the panel appears
+   *  without waiting a full poll interval. Poll mutations fire requestRender. */
+  private startTaskPolling(): void {
+    const get = this.options.getTaskState;
+    if (!get) return;
+    const poll = async () => {
+      if (this.closed) return;
+      try {
+        const state = await get();
+        if (this.closed) return;
+        this.taskState = state;
+      } catch {
+        if (this.closed) return;
+        this.taskState = undefined;
+      }
+      this.tui.requestRender();
+    };
+    void poll();
+    this.taskPollTimer = setInterval(poll, this.options.taskPollMs ?? 1000);
+  }
+
+  private stopTaskPolling(): void {
+    if (this.taskPollTimer) {
+      clearInterval(this.taskPollTimer);
+      this.taskPollTimer = undefined;
+    }
+  }
+
   dispose(): void {
     this.closed = true;
+    this.stopTaskPolling();
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = undefined;
@@ -281,7 +377,9 @@ export class ConversationViewer implements Component {
 
   private chromeLines(): number {
     // The composer adds one row above the footer hint while it's open.
-    return CHROME_LINES_BASE + (this.invocationLine() ? 1 : 0) + (this.composer ? 1 : 0);
+    const taskPanel = this.taskPanelLines(this.lastInnerW);
+    const taskPanelChrome = taskPanel.length > 0 ? taskPanel.length + 1 : 0;
+    return CHROME_LINES_BASE + (this.invocationLine() ? 1 : 0) + (this.composer ? 1 : 0) + taskPanelChrome;
   }
 
   private invocationLine(): string | undefined {
@@ -413,6 +511,72 @@ export class ConversationViewer implements Component {
       // unknown roles skipped (same as the raw renderer)
     }
 
-    return container.render(width);
+    // Rich message components add OSC-133 prompt zones for pi's top-level
+    // transcript. An embedded framed viewer must not forward those terminal
+    // controls, but keeps all regular ANSI formatting intact.
+    return container.render(width).map(line => line.replace(OSC133_PROMPT_MARKER, ""));
+  }
+
+  /** Build the pinned task-list panel lines, or [] when there's nothing to show.
+   *  Mirrors pi-tasks' TaskWidget styling (✔/◼/◻ icons, summary line, blocked-by
+   *  suffix, overflow) but colors/fonts from the viewer theme and a bounded height.
+   *  The elapsed is taken frozen-aware from the snapshot (settled when idle), so
+   *  the panel reflects the same pause behavior as the widget. */
+  private taskPanelLines(width: number): string[] {
+    const state = this.taskState;
+    const th = this.theme;
+    if (!state || state.tasks.length === 0) return [];
+
+    const tasks = state.tasks;
+    const done = tasks.filter(t => t.status === "completed").length;
+    const inProg = tasks.filter(t => t.status === "in_progress").length;
+    const open = tasks.filter(t => t.status === "pending").length;
+    const parts = [
+      done > 0 ? `${done} done` : undefined,
+      inProg > 0 ? `${inProg} in progress` : undefined,
+      open > 0 ? `${open} open` : undefined,
+    ].filter(Boolean) as string[];
+    const summary = `${tasks.length} tasks (${parts.join(", ")})`;
+
+    // Header line + bounded list (overflow at the bottom, matching the widget).
+    const MAX_ROWS = 6;
+    const visible = tasks.length > MAX_ROWS ? tasks.slice(0, MAX_ROWS) : tasks;
+    const hidden = tasks.length - visible.length;
+
+    const lines: string[] = [th.fg("accent", `● ${summary}`)];
+    const truncate = (s: string) => truncateToWidth(s, width);
+
+    for (const t of visible) {
+      let icon: string;
+      if (t.active && state.busy) {
+        // A live spinner for the task being worked right now.
+        icon = th.fg("accent", "✳");
+      } else if (t.status === "completed") {
+        icon = th.fg("success", "✔");
+      } else if (t.status === "in_progress") {
+        icon = th.fg("accent", "◼");
+      } else {
+        icon = "◻";
+      }
+
+      const stats = t.inputTokens > 0 || t.outputTokens > 0 || t.elapsedMs > 0
+        ? th.fg("dim", formatTaskElapsed(t.elapsedMs))
+        : "";
+      const agent = t.agentId ? th.fg("dim", ` (agent ${t.agentId.slice(0, 5)})`) : "";
+      const label = t.active && state.busy && t.activeForm
+        ? `${t.activeForm}…`
+        : t.subject;
+      const blockedSuffix = t.status === "pending" && t.blockedBy.length > 0
+        ? th.fg("dim", ` › blocked by ${t.blockedBy.map(id => "#" + id).join(", ")}`)
+        : "";
+      lines.push(truncate(
+        `  ${icon} ${th.fg("dim", "#" + t.id)} ${label}${agent}${stats}${blockedSuffix}`,
+      ));
+    }
+
+    if (hidden > 0) {
+      lines.push(th.fg("dim", `    … and ${hidden} more`));
+    }
+    return lines;
   }
 }

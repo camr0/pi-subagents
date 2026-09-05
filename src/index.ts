@@ -22,7 +22,7 @@ import { AgentManager } from "./agent-manager.js";
 import { getAgentConversation, getDefaultMaxTurns, getGraceTurns, getRememberAgents, normalizeMaxTurns, SUBAGENT_TOOL_NAMES, setDefaultMaxTurns, setGraceTurns, setRememberAgents, steerAgent } from "./agent-runner.js";
 import { BUILTIN_TOOL_NAMES, getAgentConfig, getAllTypes, getAvailableTypes, getConfig, getFallbackSubagent, isDefaultsDisabled, NO_FALLBACK, registerAgents, resolveSpawnType, resolveType, setDefaultsDisabled, setFallbackSubagent } from "./agent-types.js";
 import { inChildSessionContext } from "./child-context.js";
-import { type RpcHandle, registerRpcHandlers } from "./cross-extension-rpc.js";
+import { type RpcHandle, registerRpcHandlers, rpcCall } from "./cross-extension-rpc.js";
 import { loadCustomAgents } from "./custom-agents.js";
 import { GroupJoinManager } from "./group-join.js";
 import { isolationParam, resolveAgentInvocationConfig, resolveJoinMode } from "./invocation-config.js";
@@ -55,6 +55,7 @@ import {
   type Theme,
   type UICtx,
 } from "./ui/agent-widget.js";
+import type { ViewerTaskState } from "./ui/conversation-viewer.js";
 import { FleetList, type FleetUICtx } from "./ui/fleet-list.js";
 import { showSchedulesMenu } from "./ui/schedule-menu.js";
 import { selectItem } from "./ui/select-item.js";
@@ -2290,13 +2291,26 @@ Terse command-style prompts produce shallow, generic work.
     const widthPct = getViewerWidthPct();
     const rich = getRichViewer();
 
+    // Pull the live task list from a co-loaded @tintinweb/pi-tasks extension so
+    // the viewer can render the tasks the subagent is working against (the main
+    // widget is hidden behind this fullscreen overlay). No reply → no panel, so
+    // a host without pi-tasks is unaffected.
+    const getTaskState = async (): Promise<ViewerTaskState | undefined> => {
+      try {
+        // rpcCall supplies its own scoped request id; params are otherwise empty.
+        return await rpcCall<ViewerTaskState>(pi.events, "tasks:rpc:state", {}, 1_500);
+      } catch {
+        return undefined;
+      }
+    };
+
     await ctx.ui.custom<undefined>(
       (tui, theme, keybindings, done) => {
         return new ConversationViewer(tui, session, record, activity, theme, done, () => {
           if (manager.abort(record.id)) {
             ctx.ui.notify(`Stopped "${record.description}".`, "info");
           }
-        }, keybindings, (message: string) => manager.steer(record.id, message), { viewerHeightPct: heightPct, rich });
+        }, keybindings, (message: string) => manager.steer(record.id, message), { viewerHeightPct: heightPct, rich, getTaskState });
       },
       {
         overlay: true,

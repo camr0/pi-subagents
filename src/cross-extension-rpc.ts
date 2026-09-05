@@ -9,6 +9,8 @@
  *   error   → { success: false, error: string }
  */
 
+import { randomUUID } from "node:crypto";
+
 import { type ModelRegistry, resolveModel } from "./model-resolver.js";
 
 /** Minimal event bus interface needed by the RPC handlers. */
@@ -119,4 +121,35 @@ export function registerRpcHandlers(deps: RpcDeps): RpcHandle {
   );
 
   return { unsubPing, unsubSpawn, unsubStop };
+}
+
+/**
+ * Client-side RPC call: emit a request on `channel`, wait for the scoped reply
+ * on `channel:reply:<requestId>`, and unwrap the envelope.
+ *
+ * Used by the task-state query so the subagent viewer can pull the live task
+ * list from the co-loaded @tintinweb/pi-tasks extension. Times out with a
+ * rejected promise if nobody answers (e.g. pi-tasks is not installed).
+ */
+export function rpcCall<T>(
+  events: EventBus,
+  channel: string,
+  params: Record<string, unknown>,
+  timeoutMs = 5_000,
+): Promise<T> {
+  const requestId = randomUUID();
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      unsub();
+      reject(new Error(`${channel} timeout`));
+    }, timeoutMs);
+    const unsub = events.on(`${channel}:reply:${requestId}`, (raw: unknown) => {
+      unsub();
+      clearTimeout(timer);
+      const reply = raw as RpcReply<T>;
+      if (reply.success) resolve(reply.data as T);
+      else reject(new Error(reply.error));
+    });
+    events.emit(channel, { requestId, ...params });
+  });
 }

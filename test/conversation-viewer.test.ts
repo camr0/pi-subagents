@@ -1,3 +1,4 @@
+import { initTheme } from "@earendil-works/pi-coding-agent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../src/types.js";
 
@@ -257,6 +258,29 @@ describe("ConversationViewer", () => {
     });
   });
 
+  describe("rich rendering", () => {
+    it("removes shell prompt markers from framed user messages while preserving their styling", () => {
+      initTheme("dark", false);
+      const viewer = new ConversationViewer(
+        mockTui(30, 80),
+        mockSession([{ role: "user", content: "Keep this message richly styled." }]),
+        mockRecord(),
+        undefined,
+        ansiTheme(),
+        vi.fn(),
+        undefined,
+        undefined,
+        undefined,
+        { rich: true },
+      );
+
+      const output = viewer.render(80).join("\n");
+      expect(output).toContain("Keep this message richly styled.");
+      expect(output).toContain("\x1b[48;");
+      expect(output).not.toContain("\x1b]133;");
+    });
+  });
+
   describe("viewerHeightPct", () => {
     it("sizes the content viewport from the option (100% renders taller than the 70% default)", () => {
       const session = mockSession([{ role: "user", content: "hi", timestamp: 0 }]);
@@ -504,6 +528,68 @@ describe("ConversationViewer", () => {
         for (const ch of "x".repeat(200)) viewer.handleInput(ch);
         assertAllLinesFit(viewer.render(w), w);
       }
+    });
+  });
+
+  describe("task panel", () => {
+    const taskState = (overrides: any = {}) => ({
+      busy: true,
+      tasks: [
+        { id: "1", subject: "Run tests", description: "d", status: "in_progress", activeForm: "Running tests", blocks: [], blockedBy: [], active: true, elapsedMs: 120_000, inputTokens: 1000, outputTokens: 500 },
+        { id: "2", subject: "Write docs", description: "d", status: "pending", blocks: [], blockedBy: ["1"], active: false, elapsedMs: 0, inputTokens: 0, outputTokens: 0 },
+        { id: "3", subject: "Done thing", description: "d", status: "completed", blocks: [], blockedBy: [], active: false, elapsedMs: 5_000, inputTokens: 0, outputTokens: 0 },
+      ],
+      ...overrides,
+    });
+
+    it("renders the task panel from the resolved RPC state", async () => {
+      vi.useFakeTimers();
+      const tui = mockTui(30, 80);
+      const getTaskState = vi.fn(async () => taskState());
+      const viewer = new ConversationViewer(
+        tui, mockSession(), mockRecord(), undefined, ansiTheme(), vi.fn(),
+        undefined, undefined, undefined, { getTaskState },
+      );
+      // Let the initial (immediate) poll resolve.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(getTaskState).toHaveBeenCalled();
+      const out = viewer.render(80).join("\n");
+      expect(out).toContain("3 tasks (1 done, 1 in progress, 1 open)");
+      expect(out).toContain("Running tests…");
+      expect(out).toContain("blocked by #1");
+      expect(out).toContain("✳");
+      expect(out).toContain("(2m)");
+      viewer.dispose();
+      vi.useRealTimers();
+    });
+
+    it("is absent when getTaskState is not provided", () => {
+      const viewer = new ConversationViewer(mockTui(), mockSession(), mockRecord(), undefined, ansiTheme(), vi.fn());
+      expect(viewer.render(80).join("\n")).not.toContain("tasks (");
+    });
+
+    it("is absent when pi-tasks returns no tasks", async () => {
+      vi.useFakeTimers();
+      const viewer = new ConversationViewer(
+        mockTui(), mockSession(), mockRecord(), undefined, ansiTheme(), vi.fn(),
+        undefined, undefined, undefined, { getTaskState: vi.fn(async () => taskState({ tasks: [] })) },
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      expect(viewer.render(80).join("\n")).not.toContain("tasks (");
+      viewer.dispose();
+      vi.useRealTimers();
+    });
+
+    it("keeps every panel line within width", async () => {
+      vi.useFakeTimers();
+      const viewer = new ConversationViewer(
+        mockTui(30, 60), mockSession(), mockRecord(), undefined, ansiTheme(), vi.fn(),
+        undefined, undefined, undefined, { getTaskState: vi.fn(async () => taskState()) },
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      assertAllLinesFit(viewer.render(60), 60);
+      viewer.dispose();
+      vi.useRealTimers();
     });
   });
 });
